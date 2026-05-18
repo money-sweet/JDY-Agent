@@ -285,4 +285,5 @@ def track_click(token):
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    # use_reloader=False 解决 Windows 下刷新/重启时旧进程不退出、端口占用的问题
+    app.run(debug=True, use_reloader=False, host="0.0.0.0", port=5000)

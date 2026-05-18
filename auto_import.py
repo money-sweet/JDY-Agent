@@ -54,20 +54,19 @@ def classify_customers(df, cols):
     # 大单客户: JDY合同额 >= 100万
     big_deals = df[df[jdy_col] >= 1000000].copy()
 
-    # 潜力客户: 严格筛选 - 无JDY合同额且无营销记录
+    # 潜力客户: JDY合同额为0或空（不管有无营销记录）
     has_jdy_amount = df[jdy_col].notna() & (df[jdy_col] > 0)
-    has_marketing = df[marketing_col].notna() & (df[marketing_col] > 0)
     
-    # 完全未接触过JDY的客户
-    potential = df[(~has_jdy_amount) & (~has_marketing)].copy()
+    # 仅排除有JDY合同额的客户
+    potential = df[~has_jdy_amount].copy()
 
     # 过滤掉无行业信息的客户
     industry_col = cols[COLS["industry1"]]
     potential = potential[potential[industry_col].notna() & (potential[industry_col] != "")].copy()
 
     print(f"[INFO] 大单客户: {len(big_deals)} 个 (JDY >= 100万)")
-    print(f"[INFO] 潜力客户: {len(potential)} 个 (完全未接触JDY)")
-    print(f"  - 已排除: 有JDY合同额或营销记录的客户")
+    print(f"[INFO] 潜力客户: {len(potential)} 个 (JDY合同额为0或空)")
+    print(f"  - 已排除: 有JDY合同额的客户")
 
     return big_deals, potential
 

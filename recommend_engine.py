@@ -33,89 +33,65 @@ class RecommendEngine:
         cursor.execute("SELECT * FROM potential_customers")
         return [dict(row) for row in cursor.fetchall()]
 
+    def _sub_industry_match(self, deal_sub, cust_sub):
+        """判断二级行业是否匹配（支持组合值如'能源化工,医药制造'）"""
+        if not deal_sub or not cust_sub:
+            return False
+        deal_parts = [s.strip() for s in deal_sub.split(",")]
+        cust_parts = [s.strip() for s in cust_sub.split(",")]
+        # 只要双方有任一二级行业标签重叠，就算匹配
+        for d in deal_parts:
+            if d in cust_parts:
+                return True
+        return False
+
     def calculate_match_score(self, deal, customer):
-        """计算匹配分数"""
+        """计算匹配分数
+
+        核心逻辑（二级行业辐射）：
+        1. 与大单客户同一级行业（基础门槛）
+        2. 与大单客户有二级行业对应关系（核心辐射条件）
+        """
         score = 0.0
         reasons = []
 
-        # 1. 行业匹配
         deal_industry = (deal.get("industry") or "").strip()
         cust_industry = (customer.get("industry") or "").strip()
-        if deal_industry and cust_industry:
-            if deal_industry == cust_industry:
-                score += self.WEIGHTS["industry_match"]
-                reasons.append(f"同属'{deal_industry}'行业")
-            elif deal_industry in cust_industry or cust_industry in deal_industry:
-                score += self.WEIGHTS["industry_match"] * 0.7
-                reasons.append(f"行业相近（{deal_industry} vs {cust_industry}）")
+        if not deal_industry or not cust_industry or deal_industry != cust_industry:
+            return 0, []
 
-        # 2. 细分行业匹配
+        # 核心：二级行业辐射关系
         deal_sub = (deal.get("sub_industry") or "").strip()
         cust_sub = (customer.get("sub_industry") or "").strip()
-        if deal_sub and cust_sub and deal_sub == cust_sub:
-            score += self.WEIGHTS["sub_industry_match"]
-            reasons.append(f"同属'{deal_sub}'细分行业")
+        sub_match = self._sub_industry_match(deal_sub, cust_sub)
 
-        # 3. 规模匹配
-        deal_scale = (deal.get("company_scale") or "").strip()
-        cust_scale = (customer.get("company_scale") or "").strip()
-        if deal_scale and cust_scale:
-            if deal_scale == cust_scale:
-                score += self.WEIGHTS["scale_match"]
-                reasons.append(f"规模相近（{deal_scale}）")
-            else:
-                # 简单的大小级别匹配
-                scale_levels = {"小型": 1, "中型": 2, "大型": 3, "100-500人": 2, "500-1000人": 3,
-                               "1000-3000人": 4, "3000-5000人": 5, "5000+人": 6, "10000+人": 7}
-                dl = scale_levels.get(deal_scale, 0)
-                cl = scale_levels.get(cust_scale, 0)
-                if dl > 0 and cl > 0 and abs(dl - cl) <= 1:
-                    score += self.WEIGHTS["scale_match"] * 0.5
-                    reasons.append(f"规模相近（{deal_scale} vs {cust_scale}）")
+        if sub_match:
+            # 被大单二级行业辐射到 → 高分
+            score = 8.5
+            reasons.append(f"与标杆客户'{deal.get('customer_name', '')}'同属'{deal_industry}-{cust_sub}'")
+        else:
+            # 一级行业相同但二级行业不相关 → 基础分
+            score = 5.0
+            reasons.append(f"与标杆客户'{deal.get('customer_name', '')}'同属'{deal_industry}'行业")
 
-        # 4. 区域匹配
+        # 同区域额外加分
         deal_region = (deal.get("region") or "").strip()
         cust_region = (customer.get("region") or "").strip()
         if deal_region and cust_region and deal_region == cust_region:
-            score += self.WEIGHTS["region_match"]
+            score += 0.5
             reasons.append(f"同区域（{deal_region}）")
 
-        # 5. 合作历史加分
-        coop = (customer.get("cooperation_history") or "").strip()
-        if coop and ("已合作" in coop or "老客户" in coop):
-            score += self.WEIGHTS["cooperation_bonus"]
-            reasons.append("已有帆软产品合作基础")
-
-        # 6. JDY机会明确加分
-        jdy_opp = (customer.get("jdy_opportunity") or "").strip()
-        if jdy_opp and len(jdy_opp) > 5:
-            score += self.WEIGHTS["jdy_opportunity"]
-            reasons.append(f"JDY需求明确：{jdy_opp[:30]}...")
-
-        # 7. 商务状态加分
-        status = (customer.get("business_status") or "").strip()
-        if status:
-            if "高意向" in status:
-                score += 1.0
-                reasons.append("商务状态：高意向")
-            elif "重点跟进" in status:
-                score += 0.5
-                reasons.append("商务状态：重点跟进")
-
         # 归一化到 1-10 分
-        max_possible = sum(self.WEIGHTS.values()) + 1.0
-        normalized_score = round(1 + (score / max_possible) * 9, 1)
-        normalized_score = min(10.0, max(1.0, normalized_score))
+        normalized_score = round(min(10.0, max(1.0, score)), 1)
 
         return normalized_score, reasons
 
     def generate_recommendations(self, top_n=20):
         """生成推荐列表
         
-        三条件筛选（必须全部满足）：
-        1. 同行业（强制匹配）
-        2. 历史未购买过JDY（auto_import已筛选）
-        3. 未创建过JDY机会（auto_import已筛选）
+        筛选条件（必须全部满足）：
+        1. 被大单二级行业辐射到（score >= 8，即二级行业匹配）
+        2. JDY合同额为0或空（auto_import已筛选）
         """
         deals = self.get_all_deals()
         customers = self.get_all_potential_customers()
@@ -145,7 +121,7 @@ class RecommendEngine:
                     best_match = deal
                     best_reasons = reasons
 
-            if best_match and best_score >= 3.0:
+            if best_match and best_score >= 8.0:
                 recommendations.append({
                     "customer_id": customer["id"],
                     "customer_name": customer["customer_name"],
