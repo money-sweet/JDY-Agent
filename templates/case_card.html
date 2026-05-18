@@ -19,7 +19,7 @@
 
 {% block content %}
 <div class="mb-4">
-    <a href="/" class="text-slate-500 hover:text-blue-600 transition text-sm">
+    <a href="/" class="text-slate-500 hover:text-blue-600 transition text-sm" id="back-link">
         <i class="fas fa-arrow-left mr-1"></i>返回首页
     </a>
 </div>
@@ -36,7 +36,7 @@
             <i class="fas fa-sync-alt mr-1"></i><span class="hidden sm:inline">重新选择案例</span><span class="sm:hidden">换案例</span>
         </a>
         <button onclick="downloadCard()" class="px-3 py-2 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 rounded-lg text-sm font-medium transition">
-            <i class="fas fa-download mr-1"></i><span class="hidden sm:inline">下载 HTML</span><span class="sm:hidden">下载</span>
+            <i class="fas fa-image mr-1"></i><span class="hidden sm:inline">下载图片</span><span class="sm:hidden">图片</span>
         </button>
         <button onclick="openSendModal()" class="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-lg text-sm font-medium transition">
             <i class="fas fa-envelope mr-1"></i><span class="hidden sm:inline">发送客户</span><span class="sm:hidden">发送</span>
@@ -118,10 +118,29 @@
 {% endblock %}
 
 {% block extra_js %}
+<!-- 隐藏的图片渲染容器 -->
+<div id="capture-target" style="position:fixed; left:-9999px; top:0; width:800px; background:white;"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script>
 const editor = document.getElementById('html-editor');
 const preview = document.getElementById('preview-frame');
 const cardId = {{ card.id }};
+
+// 检测是否在 iframe 弹窗中，如果是则修改返回按钮为关闭
+if (window.self !== window.top) {
+    const backLink = document.getElementById('back-link');
+    if (backLink) {
+        backLink.href = 'javascript:void(0)';
+        backLink.onclick = function() {
+            if (window.parent && window.parent.closeCardWorkflowFromIframe) {
+                window.parent.closeCardWorkflowFromIframe();
+            }
+            return false;
+        };
+        backLink.innerHTML = '<i class="fas fa-times mr-1"></i>关闭';
+    }
+}
 
 function updatePreview() {
     const html = editor.innerHTML;
@@ -166,7 +185,41 @@ function saveCard() {
 }
 
 function downloadCard() {
-    window.location.href = '/download-case-card/' + cardId;
+    captureCard().then(canvas => {
+        const link = document.createElement('a');
+        link.download = 'case_card_{{ rec.customer_name }}.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+    }).catch(err => {
+        alert('图片生成失败: ' + err);
+    });
+}
+
+// 截图核心逻辑
+function captureCard() {
+    return new Promise((resolve, reject) => {
+        const target = document.getElementById('capture-target');
+        const html = editor.innerHTML;
+        target.innerHTML = html;
+
+        // 等待图片等资源加载
+        setTimeout(() => {
+            html2canvas(target, {
+                scale: 2,
+                useCORS: true,
+                allowTaint: true,
+                backgroundColor: '#ffffff',
+                width: 800,
+                windowWidth: 800
+            }).then(canvas => {
+                target.innerHTML = '';
+                resolve(canvas);
+            }).catch(err => {
+                target.innerHTML = '';
+                reject(err);
+            });
+        }, 500);
+    });
 }
 
 // 发送邮件相关
@@ -193,30 +246,42 @@ function sendEmail() {
     }
 
     btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>发送中...';
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>处理中...';
     statusDiv.classList.remove('hidden');
-    statusDiv.innerHTML = '<span class="text-blue-600"><i class="fas fa-spinner fa-spin mr-1"></i>正在发送邮件...</span>';
+    statusDiv.innerHTML = '<span class="text-blue-600"><i class="fas fa-spinner fa-spin mr-1"></i>正在生成图片并发送...</span>';
 
-    fetch('/api/send-case-card/' + cardId, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to_email: toEmail, subject: subject })
-    })
-    .then(r => r.json())
-    .then(data => {
+    captureCard().then(canvas => {
+        canvas.toBlob(blob => {
+            const formData = new FormData();
+            formData.append('image', blob, 'case_card.png');
+            formData.append('to_email', toEmail);
+            formData.append('subject', subject);
+
+            fetch('/api/send-case-card/' + cardId, {
+                method: 'POST',
+                body: formData
+            })
+            .then(r => r.json())
+            .then(data => {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i>确认发送';
+                if (data.success) {
+                    statusDiv.innerHTML = '<span class="text-emerald-600"><i class="fas fa-check-circle mr-1"></i>' + (data.message || '发送成功') + '</span>';
+                    setTimeout(closeSendModal, 2500);
+                } else {
+                    statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>' + (data.message || '发送失败') + '</span>';
+                }
+            })
+            .catch(err => {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i>确认发送';
+                statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>网络错误: ' + err + '</span>';
+            });
+        }, 'image/png');
+    }).catch(err => {
         btn.disabled = false;
         btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i>确认发送';
-        if (data.success) {
-            statusDiv.innerHTML = '<span class="text-emerald-600"><i class="fas fa-check-circle mr-1"></i>' + (data.message || '发送成功') + '</span>';
-            setTimeout(closeSendModal, 2500);
-        } else {
-            statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>' + (data.message || '发送失败') + '</span>';
-        }
-    })
-    .catch(err => {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fas fa-paper-plane mr-1"></i>确认发送';
-        statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>网络错误: ' + err + '</span>';
+        statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>图片生成失败: ' + err + '</span>';
     });
 }
 </script>

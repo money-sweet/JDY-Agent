@@ -12,7 +12,8 @@ from database import init_db, get_db
 from auto_import import auto_import_all
 from recommend_engine import RecommendEngine
 from case_card_generator import CaseCardGenerator
-from email_sender import send_case_card_email, DEFAULT_CUSTOMER_EMAIL
+from deal_strategy import DealStrategyAnalyzer
+from email_sender import send_case_card_email, send_case_card_email_with_image, DEFAULT_CUSTOMER_EMAIL
 
 app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = "uploads"
@@ -73,6 +74,7 @@ def index():
             r.id,
             r.match_score,
             r.match_reason,
+            pc.id as customer_id,
             pc.customer_name,
             pc.sub_industry,
             pc.region,
@@ -173,7 +175,7 @@ def api_generate_case_card():
     rec_id = data.get("rec_id")
     selected_doc_ids = data.get("selected_doc_ids", [])
 
-    if not rec_id or not selected_doc_ids:
+    if not rec_id or selected_doc_ids is None:
         return jsonify({"success": False, "error": "参数不完整，请选择至少一个案例"}), 400
 
     db = get_db()
@@ -201,9 +203,13 @@ def api_generate_case_card():
         top_k=50
     )
 
-    selected_chunks = [c for c in all_chunks if c.get("doc_id") in selected_doc_ids]
-    if not selected_chunks:
-        return jsonify({"success": False, "error": "未找到选中的案例"}), 400
+    if selected_doc_ids:
+        selected_chunks = [c for c in all_chunks if c.get("doc_id") in selected_doc_ids]
+        if not selected_chunks:
+            return jsonify({"success": False, "error": "未找到选中的案例"}), 400
+    else:
+        # 未选择案例时，取匹配度最高的前5个生成通用卡片
+        selected_chunks = all_chunks[:5]
 
     html, token = generator.generate_card_html(rec, selected_chunks)
     doc_ids = [c.get("doc_id") for c in selected_chunks]
@@ -225,6 +231,39 @@ def api_generate_case_card():
         "card_id": card_id,
         "redirect_url": f"/case-card/{rec_id}"
     })
+
+
+@app.route("/api/deal-strategy/<int:customer_id>")
+def api_deal_strategy(customer_id):
+    """获取客户打单攻略分析（基于网络搜索）"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("""
+        SELECT customer_name, industry, sub_industry, region, company_type
+        FROM potential_customers
+        WHERE id = ?
+    """, (customer_id,))
+    row = cursor.fetchone()
+
+    if not row:
+        return jsonify({"success": False, "error": "客户不存在"}), 404
+
+    customer = dict(row)
+
+    try:
+        analyzer = DealStrategyAnalyzer()
+        result = analyzer.analyze(
+            customer_name=customer["customer_name"],
+            industry=customer["industry"],
+            sub_industry=customer["sub_industry"],
+            region=customer["region"],
+            company_type=customer["company_type"],
+        )
+        return jsonify({"success": True, "data": result})
+    except Exception as e:
+        print(f"[ERROR] 打单攻略分析失败: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @app.route("/case-card/<int:rec_id>")
@@ -307,6 +346,45 @@ def api_case_card(card_id):
         return jsonify({"success": True})
 
 
+@app.route("/api/send-case-card/<int:card_id>", methods=["POST"])
+def api_send_case_card(card_id):
+    """发送案例卡片图片给客户邮箱"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("SELECT * FROM case_cards WHERE id = ?", (card_id,))
+    row = cursor.fetchone()
+    if not row:
+        return jsonify({"success": False, "message": "卡片不存在"}), 404
+
+    card = dict(row)
+
+    # 获取表单数据
+    to_email = request.form.get("to_email", DEFAULT_CUSTOMER_EMAIL).strip()
+    subject = request.form.get("subject", "【帆软简道云】案例推荐").strip()
+    image_file = request.files.get("image")
+
+    if not image_file:
+        return jsonify({"success": False, "message": "未收到图片文件"}), 400
+
+    # 保存图片
+    from datetime import datetime
+    filename = f"case_card_{card_id}_{int(datetime.now().timestamp())}.png"
+    filepath = os.path.join(app.config["UPLOAD_FOLDER"], filename)
+    image_file.save(filepath)
+
+    # 调用邮件发送模块（支持 SMTP 或本地保存降级）
+    result = send_case_card_email_with_image(
+        card_id=card_id,
+        image_path=filepath,
+        to_email=to_email,
+        subject=subject,
+        customer_name=card.get("title", "")
+    )
+
+    return jsonify(result)
+
+
 @app.route("/download-case-card/<int:card_id>")
 def download_case_card(card_id):
     """下载案例卡片 HTML"""
@@ -336,36 +414,6 @@ def download_case_card(card_id):
         f.write(card["content_html"])
 
     return send_file(filepath, as_attachment=True, download_name=filename)
-
-
-@app.route("/api/send-case-card/<int:card_id>", methods=["POST"])
-def api_send_case_card(card_id):
-    """发送案例卡片邮件给客户"""
-    data = request.json or {}
-    to_email = data.get("to_email", DEFAULT_CUSTOMER_EMAIL)
-    subject = data.get("subject")
-
-    db = get_db()
-    cursor = db.cursor()
-    cursor.execute("SELECT * FROM case_cards WHERE id = ?", (card_id,))
-    row = cursor.fetchone()
-
-    if not row:
-        return jsonify({"success": False, "error": "案例卡片不存在"}), 404
-
-    card = dict(row)
-    html_content = card.get("content_html", "")
-    customer_name = card.get("title", "").replace("JDY标杆案例推荐 - ", "")
-
-    result = send_case_card_email(
-        card_id=card_id,
-        to_email=to_email,
-        subject=subject,
-        html_content=html_content,
-        customer_name=customer_name
-    )
-
-    return jsonify(result)
 
 
 @app.route("/tracking")

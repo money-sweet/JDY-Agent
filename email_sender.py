@@ -8,16 +8,21 @@ import uuid
 from datetime import datetime
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.base import MIMEBase
 from email.header import Header
+from email import encoders
 
 from database import get_db
 
-# SMTP 配置（优先从环境变量读取）
-SMTP_HOST = os.environ.get("SMTP_HOST", "")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_USER = os.environ.get("SMTP_USER", "")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
-SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USER)
+# SMTP 配置（优先从本地配置文件读取，其次环境变量）
+try:
+    from config_local import SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM
+except ImportError:
+    SMTP_HOST = os.environ.get("SMTP_HOST", "")
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+    SMTP_USER = os.environ.get("SMTP_USER", "")
+    SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+    SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USER)
 
 # 默认客户邮箱
 DEFAULT_CUSTOMER_EMAIL = "Kitty.Qian@fanruan.com"
@@ -169,6 +174,107 @@ def _log_email(card_id, to_email, subject, success, message, saved_path):
         db.commit()
     except Exception as e:
         print(f"[WARN] 记录邮件日志失败: {e}")
+
+
+def send_case_card_email_with_image(card_id, image_path, to_email=None, subject=None, customer_name=""):
+    """
+    发送带图片附件的案例卡片邮件
+
+    Args:
+        card_id: 案例卡片ID
+        image_path: 图片文件路径
+        to_email: 收件人邮箱
+        subject: 邮件主题
+        customer_name: 客户名称
+
+    Returns:
+        dict: {success: bool, message: str}
+    """
+    to_email = to_email or DEFAULT_CUSTOMER_EMAIL
+
+    if subject is None:
+        subject = f"【帆软简道云】{customer_name} 专属数字化转型案例推荐"
+
+    # 构建邮件 HTML
+    email_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>{subject}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f1f5f9; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;">
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f1f5f9;">
+        <tr>
+            <td align="center" style="padding:20px 10px;">
+                <p style="color:#475569; font-size:14px; margin:0 0 16px 0;">您好，请查收为您定制的简道云标杆案例推荐卡片（详见附件）：</p>
+                <table width="800" cellpadding="0" cellspacing="0" border="0" style="max-width:800px; width:100%; background:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 4px 6px -1px rgba(0,0,0,0.1);">
+                    <tr><td style="padding:20px; text-align:center;">
+                        <img src="cid:case_card_image" style="max-width:100%; height:auto; border-radius:8px;" alt="案例卡片">
+                    </td></tr>
+                </table>
+                <table width="800" cellpadding="0" cellspacing="0" border="0" style="max-width:800px; width:100%; margin-top:20px;">
+                    <tr>
+                        <td align="center" style="color:#94a3b8; font-size:12px; padding:0 20px;">
+                            <p style="margin:0;">本邮件由帆软智能营销系统自动发送 | 如需更多行业方案，请联系您的专属顾问</p>
+                            <p style="margin:8px 0 0 0;">帆软软件有限公司 | www.fanruan.com</p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>"""
+
+    smtp_success = False
+    smtp_message = ""
+
+    if SMTP_HOST and SMTP_USER:
+        try:
+            msg = MIMEMultipart("related")
+            msg["Subject"] = Header(subject, "utf-8")
+            msg["From"] = Header(f"帆软智能营销系统 <{SMTP_FROM}>", "utf-8")
+            msg["To"] = Header(to_email, "utf-8")
+            msg["Message-ID"] = f"<{uuid.uuid4()}@fanruan.com>"
+
+            # 添加 HTML 内容
+            msg.attach(MIMEText(email_html, "html", "utf-8"))
+
+            # 添加图片附件
+            if image_path and os.path.exists(image_path):
+                with open(image_path, "rb") as f:
+                    img_data = f.read()
+                image_part = MIMEBase("image", "png")
+                image_part.set_payload(img_data)
+                encoders.encode_base64(image_part)
+                image_part.add_header("Content-ID", "<case_card_image>")
+                image_part.add_header("Content-Disposition", "inline", filename="case_card.png")
+                msg.attach(image_part)
+
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASSWORD)
+                server.sendmail(SMTP_FROM, [to_email], msg.as_string())
+
+            smtp_success = True
+            smtp_message = f"邮件已成功发送至 {to_email}"
+        except Exception as e:
+            smtp_message = f"SMTP 发送失败: {str(e)}"
+    else:
+        smtp_message = "未配置 SMTP 服务器，跳过在线发送"
+
+    # 保存邮件到本地
+    saved_path = _save_email_local(card_id, to_email, subject, email_html)
+    _log_email(card_id, to_email, subject, smtp_success, smtp_message, saved_path)
+
+    if smtp_success:
+        return {"success": True, "message": smtp_message}
+    else:
+        return {
+            "success": True,
+            "message": f"{smtp_message}，邮件内容已保存到本地: {saved_path}",
+            "saved_path": saved_path
+        }
 
 
 def get_email_logs(card_id=None, limit=50):
