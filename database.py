@@ -57,9 +57,22 @@ def init_db():
         business_status TEXT,
         contact_person TEXT,
         contact_email TEXT,
+        total_contract REAL DEFAULT 0,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
     """)
+
+    # 兼容性：为旧表添加 total_contract 列
+    try:
+        cursor.execute("ALTER TABLE potential_customers ADD COLUMN total_contract REAL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass  # 列已存在
+
+    # 兼容性：为旧表添加 jdy_marketing_count 列
+    try:
+        cursor.execute("ALTER TABLE potential_customers ADD COLUMN jdy_marketing_count INTEGER DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass  # 列已存在
 
     # 推荐记录表
     cursor.execute("""

@@ -73,8 +73,12 @@ def index():
             r.match_score,
             r.match_reason,
             pc.customer_name,
+            pc.sub_industry,
             pc.region,
             pc.cooperation_history,
+            pc.company_type,
+            pc.jdy_marketing_count,
+            pc.contact_person,
             bd.customer_name as source_deal_customer,
             bd.deal_amount as source_deal_amount,
             bd.use_case as source_use_case

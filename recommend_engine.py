@@ -51,6 +51,7 @@ class RecommendEngine:
         核心逻辑（二级行业辐射）：
         1. 与大单客户同一级行业（基础门槛）
         2. 与大单客户有二级行业对应关系（核心辐射条件）
+        3. 客户分层匹配、历史合作情况（额外加分）
         """
         score = 0.0
         reasons = []
@@ -80,6 +81,50 @@ class RecommendEngine:
         if deal_region and cust_region and deal_region == cust_region:
             score += 0.5
             reasons.append(f"同区域（{deal_region}）")
+
+        # 客户分层匹配加分（公司发展阶段）
+        deal_stage = (deal.get("company_type") or "").strip()
+        cust_stage = (customer.get("company_type") or "").strip()
+        if deal_stage and cust_stage and deal_stage == cust_stage:
+            score += 0.5
+            reasons.append(f"同客户分层（{cust_stage}）")
+
+        # 历史合作情况加分（帆软累计合同金额）
+        total_contract = customer.get("total_contract") or 0
+        try:
+            total_contract = float(total_contract)
+        except (ValueError, TypeError):
+            total_contract = 0
+
+        if total_contract >= 5000000:
+            score += 2.0
+            reasons.append("深度合作客户（累计合同≥500万）")
+        elif total_contract >= 1000000:
+            score += 1.5
+            reasons.append("中等合作客户（累计合同≥100万）")
+        elif total_contract >= 500000:
+            score += 1.0
+            reasons.append("稳定合作客户（累计合同≥50万）")
+        elif total_contract >= 100000:
+            score += 0.5
+            reasons.append("轻度合作客户（累计合同≥10万）")
+
+        # JDY营销次数加分（有营销历史说明线索被验证过）
+        marketing_count = customer.get("jdy_marketing_count") or 0
+        try:
+            marketing_count = int(marketing_count)
+        except (ValueError, TypeError):
+            marketing_count = 0
+
+        if marketing_count > 10:
+            score += 0.2
+            reasons.append(f"JDY高频营销客户（{marketing_count}次触达）")
+        elif marketing_count >= 6:
+            score += 0.6
+            reasons.append(f"多次JDY营销触达（{marketing_count}次）")
+        elif marketing_count >= 1:
+            score += 0.3
+            reasons.append(f"有JDY营销历史（{marketing_count}次）")
 
         # 归一化到 1-10 分
         normalized_score = round(min(10.0, max(1.0, score)), 1)
@@ -135,6 +180,8 @@ class RecommendEngine:
                     "business_status": customer.get("business_status", ""),
                     "contact_person": customer.get("contact_person", ""),
                     "contact_email": customer.get("contact_email", ""),
+                    "company_type": customer.get("company_type", ""),
+                    "jdy_marketing_count": customer.get("jdy_marketing_count", 0),
                     "source_deal_id": best_match["id"],
                     "source_deal_customer": best_match["customer_name"],
                     "source_deal_amount": best_match.get("deal_amount", 0),
