@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+
+{% block content %}
+<!-- 欢迎区域 -->
+<div class="text-center mb-12 animate-fade-in">
+    <h1 class="text-4xl font-bold text-slate-800 mb-4">
+        <i class="fas fa-rocket text-blue-600 mr-2"></i>JDY 智能营销 Agent
+    </h1>
+    <p class="text-lg text-slate-600 max-w-2xl mx-auto">
+        基于全量客户数据，智能匹配同行业高潜力客户，一键生成营销案例卡片
+    </p>
+    <div class="mt-4 inline-flex items-center px-4 py-2 bg-emerald-50 text-emerald-700 rounded-full text-sm">
+        <i class="fas fa-database mr-2"></i>
+        数据源: JDY业务\JDY客户推荐\全量客户信息.xlsx ({{ deal_count + customer_count }} 条)
+    </div>
+</div>
+
+<!-- 统计卡片 -->
+<div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-12">
+    <div class="bg-white rounded-xl shadow-md p-6 card-hover">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm text-slate-500 mb-1">JDY大单客户</p>
+                <p class="text-3xl font-bold text-blue-600">{{ deal_count }}</p>
+                <p class="text-xs text-slate-400 mt-1">JDY合同额 >= 100万</p>
+            </div>
+            <div class="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
+                <i class="fas fa-trophy text-blue-600 text-xl"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-xl shadow-md p-6 card-hover">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm text-slate-500 mb-1">潜力客户</p>
+                <p class="text-3xl font-bold text-emerald-600">{{ customer_count }}</p>
+                <p class="text-xs text-slate-400 mt-1">未购JDY 或 JDY &lt; 100万</p>
+            </div>
+            <div class="w-12 h-12 bg-emerald-100 rounded-lg flex items-center justify-center">
+                <i class="fas fa-users text-emerald-600 text-xl"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-xl shadow-md p-6 card-hover">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm text-slate-500 mb-1">智能推荐</p>
+                <p class="text-3xl font-bold text-amber-600">{{ rec_count }}</p>
+                <p class="text-xs text-slate-400 mt-1">基于行业匹配</p>
+            </div>
+            <div class="w-12 h-12 bg-amber-100 rounded-lg flex items-center justify-center">
+                <i class="fas fa-bullseye text-amber-600 text-xl"></i>
+            </div>
+        </div>
+    </div>
+    <div class="bg-white rounded-xl shadow-md p-6 card-hover">
+        <div class="flex items-center justify-between">
+            <div>
+                <p class="text-sm text-slate-500 mb-1">案例卡片</p>
+                <p class="text-3xl font-bold text-purple-600">{{ card_count }}</p>
+                <p class="text-xs text-slate-400 mt-1">已生成营销材料</p>
+            </div>
+            <div class="w-12 h-12 bg-purple-100 rounded-lg flex items-center justify-center">
+                <i class="fas fa-id-card text-purple-600 text-xl"></i>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 数据概览 -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-12">
+    <!-- 大单客户二级行业分布 -->
+    <div class="bg-white rounded-xl shadow-md p-8">
+        <div class="flex items-center justify-between mb-6">
+            <h2 class="text-xl font-bold text-slate-800">
+                <i class="fas fa-trophy text-blue-600 mr-2"></i>JDY大单客户二级行业分布
+            </h2>
+            <span id="industry-filter-badge" class="hidden px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
+                <span id="industry-filter-name"></span>
+                <button onclick="clearFilter()" class="ml-2 text-blue-500 hover:text-blue-700"><i class="fas fa-times"></i></button>
+            </span>
+        </div>
+        <div class="overflow-auto max-h-[400px]">
+            <table class="w-full text-sm">
+                <thead class="bg-slate-50 sticky top-0">
+                    <tr>
+                        <th class="text-left px-3 py-2 text-slate-600 font-medium">二级行业</th>
+                        <th class="text-right px-3 py-2 text-slate-600 font-medium">大单数量</th>
+                        <th class="text-right px-3 py-2 text-slate-600 font-medium">占比</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in deal_industries %}
+                    <tr class="industry-row border-b border-slate-100 hover:bg-blue-50 cursor-pointer transition"
+                        data-sub-industry="{{ item.sub_industry or '未知' }}"
+                        onclick="filterDeals('{{ item.sub_industry or '未知' }}')">
+                        <td class="px-3 py-2.5 font-medium text-slate-800">{{ item.sub_industry or '未知' }}</td>
+                        <td class="px-3 py-2.5 text-right font-semibold text-blue-600">{{ item.cnt }}</td>
+                        <td class="px-3 py-2.5 text-right">
+                            <div class="flex items-center justify-end gap-2">
+                                <div class="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                    <div class="h-full bg-blue-500 rounded-full" style="width: {{ (item.cnt / deal_count * 100)|round }}%"></div>
+                                </div>
+                                <span class="text-xs text-slate-500 w-10">{{ (item.cnt / deal_count * 100)|round }}%</span>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 大单客户明细 -->
+    <div class="bg-white rounded-xl shadow-md p-8">
+        <div class="flex items-center justify-between mb-6">
+            <h2 class="text-xl font-bold text-slate-800">
+                <i class="fas fa-list text-blue-600 mr-2"></i>大单客户明细
+            </h2>
+            <span id="filter-badge" class="hidden px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
+                <span id="filter-name"></span>
+                <button onclick="clearFilter()" class="ml-2 text-blue-500 hover:text-blue-700"><i class="fas fa-times"></i></button>
+            </span>
+        </div>
+        <div class="overflow-auto max-h-[400px]">
+            <table class="w-full text-sm">
+                <thead class="bg-slate-50 sticky top-0">
+                    <tr>
+                        <th class="text-left px-3 py-2 text-slate-600 font-medium">客户名称</th>
+                        <th class="text-left px-3 py-2 text-slate-600 font-medium">二级行业</th>
+                        <th class="text-right px-3 py-2 text-slate-600 font-medium">JDY合同额</th>
+                    </tr>
+                </thead>
+                <tbody id="deals-table-body">
+                    {% for deal in deals %}
+                    <tr class="deal-row border-b border-slate-100 hover:bg-blue-50 transition"
+                        data-sub-industry="{{ deal.sub_industry or '未知' }}">
+                        <td class="px-3 py-2.5 font-medium text-slate-800">{{ deal.customer_name }}</td>
+                        <td class="px-3 py-2.5">
+                            <span class="px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs">{{ deal.sub_industry or '未知' }}</span>
+                        </td>
+                        <td class="px-3 py-2.5 text-right font-semibold text-amber-600">
+                            {% if deal.deal_amount %}
+                                {{ "%.0f"|format(deal.deal_amount / 10000) }}万
+                            {% else %}
+                                -
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p id="empty-hint" class="hidden text-center text-slate-400 py-8">暂无数据</p>
+    </div>
+</div>
+
+<!-- 快速操作 -->
+<div class="bg-white rounded-xl shadow-md p-8 mb-8">
+    <h2 class="text-xl font-bold text-slate-800 mb-6">
+        <i class="fas fa-bolt text-amber-500 mr-2"></i>快速操作
+    </h2>
+    <div class="flex flex-wrap gap-4">
+        <a href="/recommendations" class="px-6 py-3 gradient-bg hover:opacity-90 text-white rounded-lg font-medium transition inline-flex items-center">
+            <i class="fas fa-bullseye mr-2"></i>查看智能推荐
+        </a>
+        <button onclick="refreshRecommendations()" class="px-6 py-3 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-lg font-medium transition">
+            <i class="fas fa-sync-alt mr-2"></i>刷新推荐
+        </button>
+        <a href="/tracking" class="px-6 py-3 bg-purple-100 hover:bg-purple-200 text-purple-700 rounded-lg font-medium transition inline-flex items-center">
+            <i class="fas fa-chart-line mr-2"></i>数据追踪面板
+        </a>
+    </div>
+    <div id="refresh-status" class="mt-4 text-sm hidden"></div>
+</div>
+
+<!-- 系统说明 -->
+<div class="bg-blue-50 rounded-xl p-6 border border-blue-200">
+    <h3 class="font-bold text-blue-800 mb-3">
+        <i class="fas fa-info-circle mr-2"></i>系统工作原理
+    </h3>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm text-blue-700">
+        <div>
+            <p class="font-semibold mb-2">1. 自动数据分类</p>
+            <ul class="list-disc list-inside space-y-1">
+                <li>读取全量客户信息Excel</li>
+                <li>JDY合同额 >= 100万 → 大单</li>
+                <li>JDY合同额 &lt; 100万 → 潜力</li>
+            </ul>
+        </div>
+        <div>
+            <p class="font-semibold mb-2">2. 智能匹配推荐</p>
+            <ul class="list-disc list-inside space-y-1">
+                <li>行业匹配（最高权重）</li>
+                <li>细分行业匹配</li>
+                <li>区域匹配</li>
+                <li>帆软合作历史加分</li>
+            </ul>
+        </div>
+        <div>
+            <p class="font-semibold mb-2">3. 案例卡片生成</p>
+            <ul class="list-disc list-inside space-y-1">
+                <li>从Knowhow检索同行业案例</li>
+                <li>自动生成HTML营销卡片</li>
+                <li>支持在线编辑和下载</li>
+            </ul>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentFilter = null;
+
+function filterDeals(subIndustry) {
+    const dealRows = document.querySelectorAll('.deal-row');
+    const industryRows = document.querySelectorAll('.industry-row');
+    const badge = document.getElementById('filter-badge');
+    const badgeName = document.getElementById('filter-name');
+    const industryBadge = document.getElementById('industry-filter-badge');
+    const industryBadgeName = document.getElementById('industry-filter-name');
+    const emptyHint = document.getElementById('empty-hint');
+
+    // 如果点击已选中的二级行业，取消筛选
+    if (currentFilter === subIndustry) {
+        clearFilter();
+        return;
+    }
+
+    currentFilter = subIndustry;
+    let visibleCount = 0;
+
+    // 筛选右边大单客户明细行
+    dealRows.forEach(row => {
+        if (row.dataset.subIndustry === subIndustry) {
+            row.classList.remove('hidden');
+            visibleCount++;
+        } else {
+            row.classList.add('hidden');
+        }
+    });
+
+    // 高亮左边选中的二级行业行
+    industryRows.forEach(row => {
+        if (row.dataset.subIndustry === subIndustry) {
+            row.classList.add('bg-blue-100');
+            row.classList.remove('hover:bg-blue-50');
+        } else {
+            row.classList.remove('bg-blue-100');
+            row.classList.add('hover:bg-blue-50');
+        }
+    });
+
+    // 显示右边筛选标签
+    badge.classList.remove('hidden');
+    badgeName.textContent = subIndustry;
+
+    // 显示左边筛选标签
+    industryBadge.classList.remove('hidden');
+    industryBadgeName.textContent = subIndustry;
+
+    // 空状态提示
+    if (visibleCount === 0) {
+        emptyHint.classList.remove('hidden');
+    } else {
+        emptyHint.classList.add('hidden');
+    }
+}
+
+function clearFilter() {
+    currentFilter = null;
+    const dealRows = document.querySelectorAll('.deal-row');
+    const industryRows = document.querySelectorAll('.industry-row');
+    const badge = document.getElementById('filter-badge');
+    const industryBadge = document.getElementById('industry-filter-badge');
+    const emptyHint = document.getElementById('empty-hint');
+
+    dealRows.forEach(row => row.classList.remove('hidden'));
+    industryRows.forEach(row => {
+        row.classList.remove('bg-blue-100');
+        row.classList.add('hover:bg-blue-50');
+    });
+    badge.classList.add('hidden');
+    industryBadge.classList.add('hidden');
+    emptyHint.classList.add('hidden');
+}
+
+function refreshRecommendations() {
+    const statusDiv = document.getElementById('refresh-status');
+    statusDiv.classList.remove('hidden');
+    statusDiv.innerHTML = '<span class="text-blue-600"><i class="fas fa-spinner fa-spin mr-1"></i>正在重新计算推荐...</span>';
+
+    fetch('/api/refresh-recommendations', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            statusDiv.innerHTML = '<span class="text-emerald-600"><i class="fas fa-check-circle mr-1"></i>推荐已刷新，共 ' + data.count + ' 条</span>';
+            setTimeout(() => location.reload(), 1000);
+        }
+    });
+}
+</script>
+{% endblock %}

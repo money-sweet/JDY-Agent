@@ -1,0 +1,260 @@
+"""
+JDY 智能营销 Agent - Flask 主应用
+自动读取 D:\AI开发&学习\JDY业务\JDY客户推荐\全量客户信息.xlsx
+"""
+import os
+import json
+import sqlite3
+from flask import Flask, render_template, request, jsonify, send_file, redirect
+from werkzeug.utils import secure_filename
+
+from database import init_db, get_db
+from auto_import import auto_import_all
+from recommend_engine import RecommendEngine
+from case_card_generator import CaseCardGenerator
+
+app = Flask(__name__)
+app.config["UPLOAD_FOLDER"] = "uploads"
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+
+os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+
+# 初始化数据库
+init_db()
+
+# 启动时自动导入全量客户数据
+print("[INFO] 正在自动导入全量客户数据...")
+auto_import_all()
+print("[INFO] 自动导入完成，系统就绪")
+
+
+@app.route("/")
+def index():
+    """首页"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM big_deals")
+    deal_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM potential_customers")
+    customer_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM recommendations")
+    rec_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM case_cards")
+    card_count = cursor.fetchone()["cnt"]
+
+    # 大单二级行业分布
+    cursor.execute("SELECT sub_industry, COUNT(*) as cnt FROM big_deals WHERE sub_industry != '' AND sub_industry IS NOT NULL GROUP BY sub_industry ORDER BY cnt DESC")
+    deal_industries = [dict(row) for row in cursor.fetchall()]
+
+    # 大单客户明细
+    cursor.execute("""
+        SELECT id, customer_name, industry, sub_industry, company_scale, region, 
+               deal_amount, use_case, success_factors
+        FROM big_deals
+        ORDER BY deal_amount DESC
+    """)
+    deals = [dict(row) for row in cursor.fetchall()]
+
+    return render_template("index.html",
+                         deal_count=deal_count,
+                         customer_count=customer_count,
+                         rec_count=rec_count,
+                         card_count=card_count,
+                         deal_industries=deal_industries,
+                         deals=deals)
+
+
+@app.route("/recommendations")
+def recommendations():
+    """推荐列表页面"""
+    engine = RecommendEngine()
+
+    recs = engine.get_recommendations_from_db()
+    if not recs:
+        recs = engine.generate_recommendations(top_n=50)
+        engine.save_recommendations(recs)
+        recs = engine.get_recommendations_from_db()
+
+    return render_template("recommendations.html", recommendations=recs)
+
+
+@app.route("/api/refresh-recommendations", methods=["POST"])
+def refresh_recommendations():
+    """刷新推荐"""
+    engine = RecommendEngine()
+    recs = engine.generate_recommendations(top_n=50)
+    engine.save_recommendations(recs)
+    return jsonify({"success": True, "count": len(recs)})
+
+
+@app.route("/case-card/<int:rec_id>")
+def case_card(rec_id):
+    """生成案例卡片页面"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("""
+        SELECT r.*, pc.*, bd.customer_name as source_customer, bd.deal_amount, bd.use_case, bd.success_factors
+        FROM recommendations r
+        JOIN potential_customers pc ON r.target_customer_id = pc.id
+        JOIN big_deals bd ON r.source_deal_id = bd.id
+        WHERE r.id = ?
+    """, (rec_id,))
+    rec = cursor.fetchone()
+
+    if not rec:
+        return "推荐记录不存在", 404
+
+    rec = dict(rec)
+
+    cursor.execute("SELECT * FROM case_cards WHERE recommendation_id = ?", (rec_id,))
+    existing = cursor.fetchone()
+
+    if existing:
+        card = dict(existing)
+        return render_template("case_card.html",
+                             rec=rec,
+                             card=card,
+                             content_html=card["content_html"])
+
+    generator = CaseCardGenerator()
+    chunks = generator.search_related_cases(
+        rec.get("industry", ""),
+        rec.get("sub_industry", ""),
+        rec.get("use_case", ""),
+        top_k=5
+    )
+
+    html, token = generator.generate_card_html(rec, chunks)
+    doc_ids = [c.get("doc_id") for c in chunks]
+
+    card_id = generator.save_case_card(
+        recommendation_id=rec_id,
+        title=f"JDY标杆案例推荐 - {rec['customer_name']}",
+        content_html=html,
+        related_docs=doc_ids,
+        tracking_token=token
+    )
+
+    return render_template("case_card.html",
+                         rec=rec,
+                         card={"id": card_id, "tracking_token": token},
+                         content_html=html)
+
+
+@app.route("/api/case-card/<int:card_id>", methods=["GET", "POST"])
+def api_case_card(card_id):
+    """案例卡片 API"""
+    db = get_db()
+    cursor = db.cursor()
+
+    if request.method == "GET":
+        cursor.execute("SELECT * FROM case_cards WHERE id = ?", (card_id,))
+        row = cursor.fetchone()
+        if row:
+            return jsonify({"success": True, "data": dict(row)})
+        return jsonify({"success": False, "error": "卡片不存在"})
+
+    elif request.method == "POST":
+        data = request.json
+        content_html = data.get("content_html", "")
+
+        cursor.execute("""
+            UPDATE case_cards SET content_html = ? WHERE id = ?
+        """, (content_html, card_id))
+        db.commit()
+        return jsonify({"success": True})
+
+
+@app.route("/download-case-card/<int:card_id>")
+def download_case_card(card_id):
+    """下载案例卡片 HTML"""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT * FROM case_cards WHERE id = ?", (card_id,))
+    row = cursor.fetchone()
+
+    if not row:
+        return "卡片不存在", 404
+
+    card = dict(row)
+
+    cursor.execute("""
+        INSERT INTO tracking_events (event_type, case_card_id, created_at)
+        VALUES (?, ?, datetime('now'))
+    """, ("download", card_id))
+
+    cursor.execute("""
+        UPDATE case_cards SET download_count = download_count + 1 WHERE id = ?
+    """, (card_id,))
+    db.commit()
+
+    filename = f"case_card_{card_id}.html"
+    filepath = os.path.join(app.config["UPLOAD_FOLDER"], filename)
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(card["content_html"])
+
+    return send_file(filepath, as_attachment=True, download_name=filename)
+
+
+@app.route("/tracking")
+def tracking_dashboard():
+    """追踪仪表盘"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM tracking_events WHERE event_type = 'download'")
+    download_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM tracking_events WHERE event_type = 'view'")
+    view_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM tracking_events WHERE event_type = 'send'")
+    send_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("SELECT COUNT(*) as cnt FROM tracking_events WHERE event_type = 'click_website'")
+    click_count = cursor.fetchone()["cnt"]
+
+    cursor.execute("""
+        SELECT te.*, cc.title, pc.customer_name
+        FROM tracking_events te
+        LEFT JOIN case_cards cc ON te.case_card_id = cc.id
+        LEFT JOIN potential_customers pc ON te.customer_id = pc.id
+        ORDER BY te.created_at DESC
+        LIMIT 50
+    """)
+    events = [dict(row) for row in cursor.fetchall()]
+
+    return render_template("tracking.html",
+                         download_count=download_count,
+                         view_count=view_count,
+                         send_count=send_count,
+                         click_count=click_count,
+                         events=events)
+
+
+@app.route("/track/<token>")
+def track_click(token):
+    """追踪官网点击"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("SELECT * FROM case_cards WHERE tracking_token = ?", (token,))
+    card = cursor.fetchone()
+
+    if card:
+        cursor.execute("""
+            INSERT INTO tracking_events (event_type, case_card_id, ip_address, created_at)
+            VALUES (?, ?, ?, datetime('now'))
+        """, ("click_website", card["id"], request.remote_addr))
+        db.commit()
+
+    return redirect("https://www.jiandaoyun.com/")
+
+
+if __name__ == "__main__":
+    app.run(debug=True, host="0.0.0.0", port=5000)
