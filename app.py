@@ -59,13 +59,41 @@ def index():
     """)
     deals = [dict(row) for row in cursor.fetchall()]
 
+    # 辐射潜在客户明细（如果推荐表为空则自动生成）
+    cursor.execute("SELECT COUNT(*) as cnt FROM recommendations")
+    rec_db_count = cursor.fetchone()["cnt"]
+    if rec_db_count == 0:
+        engine = RecommendEngine()
+        generated = engine.generate_recommendations(top_n=50)
+        engine.save_recommendations(generated)
+
+    cursor.execute("""
+        SELECT 
+            r.id,
+            r.match_score,
+            r.match_reason,
+            pc.customer_name,
+            pc.region,
+            pc.cooperation_history,
+            bd.customer_name as source_deal_customer,
+            bd.deal_amount as source_deal_amount,
+            bd.use_case as source_use_case
+        FROM recommendations r
+        JOIN potential_customers pc ON r.target_customer_id = pc.id
+        JOIN big_deals bd ON r.source_deal_id = bd.id
+        ORDER BY r.match_score DESC
+        LIMIT 50
+    """)
+    radiation_customers = [dict(row) for row in cursor.fetchall()]
+
     return render_template("index.html",
                          deal_count=deal_count,
                          customer_count=customer_count,
                          rec_count=rec_count,
                          card_count=card_count,
                          deal_industries=deal_industries,
-                         deals=deals)
+                         deals=deals,
+                         radiation_customers=radiation_customers)
 
 
 @app.route("/recommendations")
