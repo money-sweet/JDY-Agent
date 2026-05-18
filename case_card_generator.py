@@ -21,15 +21,24 @@ class CaseCardGenerator:
         )
 
     def search_related_cases(self, industry, sub_industry, use_case, top_k=5):
-        """检索 Knowhow 中与目标行业最相关的案例"""
+        """检索 Knowhow 中与目标行业最相关的案例
+
+        策略：先尝试带行业 filter，如果无结果则逐步降级 fallback
+        """
         query = f"{industry} {sub_industry} JDY 简道云 客户案例 数字化转型"
 
-        filters = []
+        # 基础 filter：必须包含 JDY
+        base_filters = [MetadataFilter("products", ["JDY"], "containsAny")]
+
+        # 尝试1：完整 filter（industry + tags + products）
+        filters = list(base_filters)
         if industry:
             filters.append(MetadataFilter("industry", [industry], "containsAny"))
         if sub_industry:
-            filters.append(MetadataFilter("tags", [sub_industry], "containsAny"))
-        filters.append(MetadataFilter("products", ["JDY"], "containsAny"))
+            # sub_industry 可能是逗号分隔的多值，拆分成列表
+            sub_parts = [s.strip() for s in str(sub_industry).split(",") if s.strip()]
+            if sub_parts:
+                filters.append(MetadataFilter("tags", sub_parts, "containsAny"))
 
         try:
             result = self.knowhow.retrieve(
@@ -42,9 +51,27 @@ class CaseCardGenerator:
                     vector_weight=0.7,
                     rerank_blend_weight=0.3
                 ),
-                metadata_filters=filters if filters else None
+                metadata_filters=filters
             )
-            return result.get("chunks", [])
+            chunks = result.get("chunks", [])
+
+            # 尝试2：如果行业 filter 导致 0 结果，fallback 到只按 products 检索
+            if not chunks:
+                result = self.knowhow.retrieve(
+                    query=query,
+                    retrieval_model=RetrievalModel(
+                        business_domain="project",
+                        datasets="both",
+                        rerank_enable=True,
+                        top_k=top_k,
+                        vector_weight=0.7,
+                        rerank_blend_weight=0.3
+                    ),
+                    metadata_filters=base_filters
+                )
+                chunks = result.get("chunks", [])
+
+            return chunks
         except Exception as e:
             print(f"Knowhow 检索失败: {e}")
             return []
@@ -61,9 +88,9 @@ class CaseCardGenerator:
         match_score = recommendation.get("match_score", 0)
         match_reasons = recommendation.get("match_reason", "").split("; ")
 
-        # 构建相关案例内容
+        # 构建相关案例内容（展示用户选择的所有案例）
         case_sections = []
-        for i, chunk in enumerate(related_chunks[:3], 1):
+        for i, chunk in enumerate(related_chunks, 1):
             title = chunk.get("title", f"案例 {i}")
             content = chunk.get("content", "")
             summary = chunk.get("summary", "")

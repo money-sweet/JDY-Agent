@@ -168,13 +168,16 @@
                     <th class="text-left px-3 py-2.5 text-slate-600 font-medium whitespace-nowrap">推荐指数</th>
                     <th class="text-left px-3 py-2.5 text-slate-600 font-medium whitespace-nowrap">推荐理由</th>
                     <th class="text-left px-3 py-2.5 text-slate-600 font-medium whitespace-nowrap">推荐理由相关</th>
+                    <th class="text-left px-3 py-2.5 text-slate-600 font-medium whitespace-nowrap">操作</th>
                 </tr>
             </thead>
             <tbody>
                 {% for cust in radiation_customers %}
                 <tr class="radiation-row border-b border-slate-100 hover:bg-emerald-50 transition"
                     data-sub-industry="{{ cust.sub_industry or '未知' }}">
-                    <td class="px-3 py-2.5 font-medium text-slate-800 truncate" style="width:140px;max-width:140px;" title="{{ cust.customer_name }}">{{ cust.customer_name }}</td>
+                    <td class="px-3 py-2.5 font-medium text-slate-800 truncate" style="width:140px;max-width:140px;" title="{{ cust.customer_name }}">
+                        <a href="/select-cases/{{ cust.id }}" class="text-blue-700 hover:text-blue-900 hover:underline transition">{{ cust.customer_name }}</a>
+                    </td>
                     <td class="px-3 py-2.5 whitespace-nowrap">
                         {% if cust.sub_industry %}
                             <span class="px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs cursor-pointer hover:bg-blue-100"
@@ -220,6 +223,11 @@
                             <p class="text-amber-600">{{ "%.0f"|format(cust.source_deal_amount / 10000) }}万</p>
                             {% endif %}
                         </div>
+                    </td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">
+                        <a href="/select-cases/{{ cust.id }}" class="px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-medium transition inline-flex items-center">
+                            <i class="fas fa-magic mr-1"></i>选择案例
+                        </a>
                     </td>
                 </tr>
                 {% endfor %}

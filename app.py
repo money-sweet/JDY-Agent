@@ -123,9 +123,112 @@ def refresh_recommendations():
     return jsonify({"success": True, "count": len(recs)})
 
 
+@app.route("/select-cases/<int:rec_id>")
+def select_cases(rec_id):
+    """案例选择页面：从Knowhow检索同行业案例，供用户勾选"""
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("""
+        SELECT r.*, pc.*, bd.customer_name as source_customer, bd.deal_amount, bd.use_case, bd.success_factors
+        FROM recommendations r
+        JOIN potential_customers pc ON r.target_customer_id = pc.id
+        JOIN big_deals bd ON r.source_deal_id = bd.id
+        WHERE r.id = ?
+    """, (rec_id,))
+    rec = cursor.fetchone()
+
+    if not rec:
+        return "推荐记录不存在", 404
+
+    rec = dict(rec)
+
+    generator = CaseCardGenerator()
+    raw_chunks = generator.search_related_cases(
+        rec.get("industry", ""),
+        rec.get("sub_industry", ""),
+        rec.get("use_case", ""),
+        top_k=20
+    )
+
+    # 按 doc_id 去重，保留 score 最高的
+    seen = {}
+    for chunk in raw_chunks:
+        doc_id = chunk.get("doc_id")
+        if not doc_id:
+            continue
+        if doc_id not in seen or chunk.get("score", 0) > seen[doc_id].get("score", 0):
+            seen[doc_id] = chunk
+
+    chunks = sorted(seen.values(), key=lambda x: x.get("score", 0), reverse=True)
+
+    return render_template("select_cases.html", rec=rec, chunks=chunks)
+
+
+@app.route("/api/generate-case-card", methods=["POST"])
+def api_generate_case_card():
+    """根据用户选择的案例生成卡片"""
+    data = request.json or {}
+    rec_id = data.get("rec_id")
+    selected_doc_ids = data.get("selected_doc_ids", [])
+
+    if not rec_id or not selected_doc_ids:
+        return jsonify({"success": False, "error": "参数不完整，请选择至少一个案例"}), 400
+
+    db = get_db()
+    cursor = db.cursor()
+
+    cursor.execute("""
+        SELECT r.*, pc.*, bd.customer_name as source_customer, bd.deal_amount, bd.use_case, bd.success_factors
+        FROM recommendations r
+        JOIN potential_customers pc ON r.target_customer_id = pc.id
+        JOIN big_deals bd ON r.source_deal_id = bd.id
+        WHERE r.id = ?
+    """, (rec_id,))
+    rec = cursor.fetchone()
+
+    if not rec:
+        return jsonify({"success": False, "error": "推荐记录不存在"}), 404
+
+    rec = dict(rec)
+
+    generator = CaseCardGenerator()
+    all_chunks = generator.search_related_cases(
+        rec.get("industry", ""),
+        rec.get("sub_industry", ""),
+        rec.get("use_case", ""),
+        top_k=50
+    )
+
+    selected_chunks = [c for c in all_chunks if c.get("doc_id") in selected_doc_ids]
+    if not selected_chunks:
+        return jsonify({"success": False, "error": "未找到选中的案例"}), 400
+
+    html, token = generator.generate_card_html(rec, selected_chunks)
+    doc_ids = [c.get("doc_id") for c in selected_chunks]
+
+    # 删除该推荐记录下的旧卡片（避免重复累积）
+    cursor.execute("DELETE FROM case_cards WHERE recommendation_id = ?", (rec_id,))
+    db.commit()
+
+    card_id = generator.save_case_card(
+        recommendation_id=rec_id,
+        title=f"JDY标杆案例推荐 - {rec['customer_name']}",
+        content_html=html,
+        related_docs=doc_ids,
+        tracking_token=token
+    )
+
+    return jsonify({
+        "success": True,
+        "card_id": card_id,
+        "redirect_url": f"/case-card/{rec_id}"
+    })
+
+
 @app.route("/case-card/<int:rec_id>")
 def case_card(rec_id):
-    """生成案例卡片页面"""
+    """生成/查看案例卡片页面"""
     db = get_db()
     cursor = db.cursor()
 
@@ -153,6 +256,7 @@ def case_card(rec_id):
                              card=card,
                              content_html=card["content_html"])
 
+    # 无已有卡片时，自动搜索生成（兼容旧逻辑）
     generator = CaseCardGenerator()
     chunks = generator.search_related_cases(
         rec.get("industry", ""),

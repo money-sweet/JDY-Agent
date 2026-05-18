@@ -245,7 +245,7 @@ def import_to_db(df, cols, table_type="deals"):
 
 
 def auto_import_all():
-    """一键导入全部客户数据"""
+    """一键导入全部客户数据，并自动生成推荐"""
     print("=" * 60)
     print("JDY 智能营销 Agent - 自动导入全量客户")
     print("=" * 60)
@@ -275,8 +275,16 @@ def auto_import_all():
     for ind, count in potential[industry_col].value_counts().head(10).items():
         print(f"  {ind}: {count} 个")
 
+    # 导入完成后自动生成推荐（避免服务重启后推荐表为空）
+    print("\n[INFO] 正在生成智能推荐...")
+    from recommend_engine import RecommendEngine
+    engine = RecommendEngine()
+    recs = engine.generate_recommendations(top_n=50)
+    engine.save_recommendations(recs)
+    print(f"[OK] 生成 {len(recs)} 条推荐")
+
     print("\n" + "=" * 60)
-    print(f"[OK] 导入完成! 大单: {n1}, 潜力: {n2}")
+    print(f"[OK] 导入完成! 大单: {n1}, 潜力: {n2}, 推荐: {len(recs)}")
     print("=" * 60)
 
     return True

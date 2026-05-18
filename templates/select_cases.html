@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+
+{% block title %}选择案例 - {{ rec.customer_name }}{% endblock %}
+
+{% block content %}
+<!-- 返回链接 -->
+<div class="mb-4">
+    <a href="/" class="text-slate-500 hover:text-blue-600 transition">
+        <i class="fas fa-arrow-left mr-1"></i>返回首页
+    </a>
+</div>
+
+<!-- 客户信息卡片 -->
+<div class="bg-white rounded-xl shadow-md p-6 mb-8">
+    <div class="flex items-start gap-6">
+        <div class="flex-shrink-0">
+            <div class="score-badge score-high">{{ "%.1f"|format(rec.match_score) }}</div>
+            <p class="text-xs text-slate-400 text-center mt-1">推荐指数</p>
+        </div>
+        <div class="flex-grow">
+            <div class="flex items-center gap-3 mb-2">
+                <h1 class="text-2xl font-bold text-slate-800">{{ rec.customer_name }}</h1>
+                <span class="px-2 py-1 bg-blue-100 text-blue-700 text-xs rounded-full">{{ rec.industry }}</span>
+                <span class="px-2 py-1 bg-slate-100 text-slate-600 text-xs rounded-full">{{ rec.sub_industry }}</span>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm text-slate-600 mb-3">
+                <div><span class="text-slate-400">战区：</span>{{ rec.region or 'N/A' }}</div>
+                <div><span class="text-slate-400">客户分层：</span>{{ rec.company_type or 'N/A' }}</div>
+                <div><span class="text-slate-400">责任销售：</span>{{ rec.contact_person or 'N/A' }}</div>
+                <div><span class="text-slate-400">商务次数：</span>{{ rec.jdy_marketing_count or 0 }}次</div>
+            </div>
+            <div class="bg-slate-50 rounded-lg p-3">
+                <p class="text-sm font-semibold text-slate-700 mb-1">
+                    <i class="fas fa-lightbulb text-amber-500 mr-1"></i>推荐理由
+                </p>
+                <p class="text-sm text-slate-600">{{ rec.match_reason }}</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 案例列表区 -->
+<div class="mb-4 flex items-center justify-between">
+    <div>
+        <h2 class="text-xl font-bold text-slate-800">
+            <i class="fas fa-book-open text-blue-600 mr-2"></i>同行业高品质案例
+        </h2>
+        <p class="text-slate-500 text-sm mt-1">请勾选您认为最相关的案例，系统将据此生成专属推广卡片</p>
+    </div>
+    <div class="flex gap-2">
+        <button onclick="toggleSelectAll()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition">
+            <i class="fas fa-check-square mr-1"></i>全选
+        </button>
+        <button onclick="toggleInvert()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition">
+            <i class="fas fa-exchange-alt mr-1"></i>反选
+        </button>
+    </div>
+</div>
+
+<div id="case-list" class="space-y-4 mb-8">
+    {% if not chunks %}
+    <div class="bg-white rounded-xl shadow-md p-12 text-center">
+        <i class="fas fa-inbox text-6xl text-slate-300 mb-4"></i>
+        <h3 class="text-lg font-semibold text-slate-600 mb-2">暂无同行业案例</h3>
+        <p class="text-slate-500 mb-4">Knowhow 知识库中未检索到匹配的 JDY 案例</p>
+        <button onclick="generateWithEmpty()" class="px-6 py-2 gradient-bg text-white rounded-lg font-medium">
+            直接生成通用卡片
+        </button>
+    </div>
+    {% else %}
+        {% for chunk in chunks %}
+        {% set meta = chunk.metadata or {} %}
+        {% set score = chunk.score or 0 %}
+        <div class="case-item bg-white rounded-xl shadow-md p-5 card-hover transition relative"
+             data-doc-id="{{ chunk.doc_id }}">
+            <div class="flex items-start gap-4">
+                <!-- 复选框 -->
+                <div class="flex-shrink-0 pt-1">
+                    <input type="checkbox"
+                           class="case-checkbox w-5 h-5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer"
+                           value="{{ chunk.doc_id }}"
+                           onchange="updateSelection()">
+                </div>
+                <!-- 内容 -->
+                <div class="flex-grow min-w-0">
+                    <div class="flex items-center gap-3 mb-2 flex-wrap">
+                        <h3 class="text-lg font-bold text-slate-800">{{ chunk.title or '未命名案例' }}</h3>
+                        {% if meta.customer %}
+                        <span class="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded text-xs font-medium">
+                            <i class="fas fa-building mr-1"></i>{{ meta.customer }}
+                        </span>
+                        {% endif %}
+                        {% if score >= 0.7 %}
+                        <span class="px-2 py-0.5 bg-red-50 text-red-700 rounded text-xs font-bold">
+                            <i class="fas fa-fire mr-1"></i>高匹配 {{ "%.0f"|format(score*100) }}%
+                        </span>
+                        {% elif score >= 0.5 %}
+                        <span class="px-2 py-0.5 bg-amber-50 text-amber-700 rounded text-xs font-bold">
+                            <i class="fas fa-star mr-1"></i>中匹配 {{ "%.0f"|format(score*100) }}%
+                        </span>
+                        {% else %}
+                        <span class="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-xs">
+                            匹配度 {{ "%.0f"|format(score*100) }}%
+                        </span>
+                        {% endif %}
+                    </div>
+                    <p class="text-sm text-slate-600 leading-relaxed mb-3">
+                        {{ (chunk.summary or chunk.content or '')[:200] }}{% if (chunk.summary or chunk.content or '')|length > 200 %}...{% endif %}
+                    </p>
+                    <div class="flex items-center gap-4 text-xs text-slate-400">
+                        {% if meta.author %}
+                        <span><i class="fas fa-user mr-1"></i>{{ meta.author }}</span>
+                        {% endif %}
+                        {% if meta.link %}
+                        <a href="{{ meta.link }}" target="_blank" class="text-blue-600 hover:text-blue-800 transition">
+                            <i class="fas fa-external-link-alt mr-1"></i>查看详情
+                        </a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    {% endif %}
+</div>
+
+<!-- 底部操作栏 -->
+<div class="sticky bottom-4 bg-white rounded-xl shadow-lg p-4 border border-slate-200 flex items-center justify-between">
+    <div class="text-sm text-slate-600">
+        已选择 <span id="selected-count" class="font-bold text-blue-600">0</span> 个案例
+    </div>
+    <button id="generate-btn" onclick="generateCard()" disabled
+            class="px-6 py-3 gradient-bg text-white rounded-lg font-medium transition opacity-50 cursor-not-allowed">
+        <i class="fas fa-magic mr-2"></i>生成案例卡片
+    </button>
+</div>
+
+<div id="generate-status" class="mb-4 hidden"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function updateSelection() {
+    const checkboxes = document.querySelectorAll('.case-checkbox:checked');
+    const count = checkboxes.length;
+    const btn = document.getElementById('generate-btn');
+    const countSpan = document.getElementById('selected-count');
+
+    countSpan.textContent = count;
+
+    if (count > 0) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+    } else {
+        btn.disabled = true;
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+    }
+}
+
+function toggleSelectAll() {
+    const checkboxes = document.querySelectorAll('.case-checkbox');
+    const allChecked = Array.from(checkboxes).every(cb => cb.checked);
+    checkboxes.forEach(cb => cb.checked = !allChecked);
+    updateSelection();
+}
+
+function toggleInvert() {
+    const checkboxes = document.querySelectorAll('.case-checkbox');
+    checkboxes.forEach(cb => cb.checked = !cb.checked);
+    updateSelection();
+}
+
+function getSelectedDocIds() {
+    return Array.from(document.querySelectorAll('.case-checkbox:checked')).map(cb => cb.value);
+}
+
+function generateCard() {
+    const selected = getSelectedDocIds();
+    if (selected.length === 0) {
+        alert('请至少选择一个案例');
+        return;
+    }
+
+    const btn = document.getElementById('generate-btn');
+    const statusDiv = document.getElementById('generate-status');
+    statusDiv.classList.remove('hidden');
+    statusDiv.innerHTML = '<span class="text-blue-600"><i class="fas fa-spinner fa-spin mr-1"></i>正在生成案例卡片...</span>';
+    btn.disabled = true;
+
+    fetch('/api/generate-case-card', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            rec_id: {{ rec.id }},
+            selected_doc_ids: selected
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            statusDiv.innerHTML = '<span class="text-emerald-600"><i class="fas fa-check-circle mr-1"></i>生成成功，正在跳转...</span>';
+            setTimeout(() => window.location.href = data.redirect_url, 800);
+        } else {
+            statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>' + (data.error || '生成失败') + '</span>';
+            btn.disabled = false;
+        }
+    })
+    .catch(err => {
+        statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>请求失败：' + err + '</span>';
+        btn.disabled = false;
+    });
+}
+
+function generateWithEmpty() {
+    // 无案例时，传空数组，让后端生成通用卡片
+    const statusDiv = document.getElementById('generate-status');
+    statusDiv.classList.remove('hidden');
+    statusDiv.innerHTML = '<span class="text-blue-600"><i class="fas fa-spinner fa-spin mr-1"></i>正在生成通用卡片...</span>';
+
+    fetch('/api/generate-case-card', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            rec_id: {{ rec.id }},
+            selected_doc_ids: []
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            window.location.href = data.redirect_url;
+        } else {
+            statusDiv.innerHTML = '<span class="text-red-600">' + (data.error || '生成失败') + '</span>';
+        }
+    });
+}
+</script>
+{% endblock %}
