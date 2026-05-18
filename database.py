@@ -117,6 +117,21 @@ def init_db():
     )
     """)
 
+    # 邮件发送记录表
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS email_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_card_id INTEGER,
+        to_email TEXT,
+        subject TEXT,
+        success INTEGER DEFAULT 0,
+        message TEXT,
+        saved_path TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (case_card_id) REFERENCES case_cards(id)
+    )
+    """)
+
     conn.commit()
     conn.close()
     print("[OK] 数据库初始化完成")

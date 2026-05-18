@@ -12,6 +12,7 @@ from database import init_db, get_db
 from auto_import import auto_import_all
 from recommend_engine import RecommendEngine
 from case_card_generator import CaseCardGenerator
+from email_sender import send_case_card_email, DEFAULT_CUSTOMER_EMAIL
 
 app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = "uploads"
@@ -335,6 +336,36 @@ def download_case_card(card_id):
         f.write(card["content_html"])
 
     return send_file(filepath, as_attachment=True, download_name=filename)
+
+
+@app.route("/api/send-case-card/<int:card_id>", methods=["POST"])
+def api_send_case_card(card_id):
+    """发送案例卡片邮件给客户"""
+    data = request.json or {}
+    to_email = data.get("to_email", DEFAULT_CUSTOMER_EMAIL)
+    subject = data.get("subject")
+
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT * FROM case_cards WHERE id = ?", (card_id,))
+    row = cursor.fetchone()
+
+    if not row:
+        return jsonify({"success": False, "error": "案例卡片不存在"}), 404
+
+    card = dict(row)
+    html_content = card.get("content_html", "")
+    customer_name = card.get("title", "").replace("JDY标杆案例推荐 - ", "")
+
+    result = send_case_card_email(
+        card_id=card_id,
+        to_email=to_email,
+        subject=subject,
+        html_content=html_content,
+        customer_name=customer_name
+    )
+
+    return jsonify(result)
 
 
 @app.route("/tracking")
